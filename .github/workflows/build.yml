@@ -1,0 +1,86 @@
+name: Build VoidVisual
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '9.2.1' }
+      - name: Create files
+        run: |
+          mkdir -p src/main/java/com/voidvisual src/main/resources
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { maven { url = 'https://maven.fabricmc.net/' }; gradlePluginPortal() } }
+          rootProject.name = 'VoidVisual'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.14-SNAPSHOT'; id 'java' }
+          version = '1.0.0'
+          group = 'com.voidvisual'
+          repositories { maven { url = 'https://maven.fabricmc.net/' } }
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.11'
+              mappings 'net.fabricmc:yarn:1.21.11+build.4:v2'
+              modImplementation 'net.fabricmc:fabric-loader:0.18.4'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.1+1.21.11'
+          }
+          java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
+          tasks.withType(JavaCompile).configureEach { it.options.encoding = 'UTF-8'; it.options.release = 21 }
+          EOF
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {"schemaVersion":1,"id":"voidvisual","version":"1.0.0","name":"Void Visual","environment":"client","entrypoints":{"client":["com.voidvisual.VoidVisualClient"]},"depends":{"fabricloader":">=0.18.4","minecraft":"~1.21.11","java":">=21","fabric-api":"*"}}
+          EOF
+          cat > src/main/java/com/voidvisual/VoidVisualClient.java <<'EOF'
+          package com.voidvisual;
+          import com.google.gson.Gson;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+          import net.fabricmc.loader.api.FabricLoader;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.gui.widget.ButtonWidget;
+          import net.minecraft.client.gui.widget.SliderWidget;
+          import net.minecraft.client.option.*;
+          import net.minecraft.client.render.*;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.client.util.math.MatrixStack;
+          import net.minecraft.entity.player.PlayerEntity;
+          import net.minecraft.text.Text;
+          import net.minecraft.util.math.Vec3d;
+          import org.lwjgl.glfw.GLFW;
+          import java.nio.file.*;
+          public class VoidVisualClient implements ClientModInitializer {
+              public static Config cfg = new Config();
+              static final Gson GSON = new Gson();
+              static Path file = FabricLoader.getInstance().getConfigDir().resolve("voidvisual.json");
+              static Vec3d circlePos = null; static long circleStart = 0; static boolean wasGround = true;
+              public static class Config {
+                  public boolean jumpCircle = true, headDiamond = true;
+                  public float jumpSize = 1.6f, jumpSpeed = 1f, diamondSize = 0.35f, diamondSpeed = 2f, diamondHeight = 0.55f;
+                  public int jumpColor = 0xFF55FFFF, diamondColor = 0xFFFF55FF;
+                  public boolean particleLimit = false, entityCulling = false, fastGraphics = false;
+                  public double entityDistance = 1.0;
+              }
+              public void onInitializeClient() {
+                  load();
+                  KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding("Void Visual", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "Void Visual"));
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (key.wasPressed()) client.setScreen(new VoidScreen());
+                      if (client.player != null) {
+                          boolean g = client.player.isOnGround();
+                          if (cfg.jumpCircle && wasGround && !g && client.player.getVelocity().y > 0.1) { circlePos = client.player.getPos(); circleStart = System.currentTimeMillis(); }
+                          wasGround = g;
+                      }
+                  });
+                  WorldRenderEvents.AFTER_ENTITIES.register(ctx -> {
+                      MinecraftClient mc = MinecraftClient.getInstance();
+                      if (mc.world == null || ctx.consumers() == null) return;
+                      Vec3d cam = ctx.camera().getPos(); MatrixStack m = ctx.matrixStack();
+                      VertexConsumer lines = ctx.consumers().getBuffer(RenderLayer.getLines());
+                      if (cfg.jumpCircle && circle
